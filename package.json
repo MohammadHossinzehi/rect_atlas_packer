@@ -1,0 +1,15 @@
+{
+  "name": "rect_atlas_packer",
+  "version": "1.0.0",
+  "description": "Rectangle bin packing and texture atlas builder in zero dependency JS: MaxRects, Skyline, Guillotine and Shelf packers, auto sizing, exact oracle, validator, CLI and live demo.",
+  "type": "module",
+  "main": "src/index.js",
+  "bin": { "rectpack": "bin/rectpack.js" },
+  "scripts": {
+    "test": "node --test",
+    "bench": "node bench/bench.js",
+    "demo": "node bin/serve.js"
+  },
+  "engines": { "node": ">=18" },
+  "license": "MIT"
+}
