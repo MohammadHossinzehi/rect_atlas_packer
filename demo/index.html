@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>rect_atlas_packer demo</title>
+<style>
+  :root { --bg: #12151d; --panel: #1b2030; --text: #e6e9f2; --muted: #9aa3b8; --accent: #7aa2ff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.45 system-ui, sans-serif; }
+  header { padding: 16px 20px 4px; }
+  h1 { margin: 0; font-size: 20px; }
+  header p { margin: 4px 0 0; color: var(--muted); }
+  main { display: grid; grid-template-columns: 300px 1fr; gap: 16px; padding: 16px 20px; }
+  @media (max-width: 760px) { main { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border-radius: 10px; padding: 14px; }
+  label { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+  select, input { width: 100%; padding: 6px 8px; background: #0f121a; color: var(--text); border: 1px solid #2c3347; border-radius: 6px; }
+  .row { display: flex; gap: 8px; }
+  .row > * { flex: 1; }
+  .check { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--text); text-transform: none; font-size: 14px; letter-spacing: 0; }
+  .check input { width: auto; }
+  button { margin-top: 12px; width: 100%; padding: 8px; background: var(--accent); color: #0b1020; border: 0; border-radius: 6px; font-weight: 600; cursor: pointer; }
+  button.secondary { background: #2c3347; color: var(--text); }
+  #stats { margin-top: 14px; font-family: ui-monospace, monospace; font-size: 12px; white-space: pre-wrap; color: var(--muted); }
+  #bins { display: flex; flex-wrap: wrap; gap: 14px; align-content: flex-start; }
+  figure { margin: 0; }
+  figcaption { color: var(--muted); font-size: 12px; margin-top: 4px; }
+  canvas { display: block; background: #0f121a; border-radius: 6px; max-width: 100%; }
+</style>
+</head>
+<body>
+<header>
+  <h1>rect_atlas_packer</h1>
+  <p>MaxRects, Skyline, Guillotine and Shelf bin packing, live. Every packing shown is checked by the independent validator.</p>
+</header>
+<main>
+  <section class="panel">
+    <label for="dataset">Dataset</label>
+    <select id="dataset">
+      <option value="sprites">Sprite mix (icons, frames, panels)</option>
+      <option value="random">Uniform random</option>
+      <option value="strips">Long thin strips</option>
+      <option value="tiling">Perfect guillotine tiling (optimum is 1 full bin)</option>
+    </select>
+    <div class="row">
+      <div><label for="count">Items</label><input id="count" type="number" value="120" min="1" max="2000"></div>
+      <div><label for="seed">Seed</label><input id="seed" type="number" value="7"></div>
+    </div>
+    <label for="algo">Algorithm</label>
+    <select id="algo">
+      <option value="best">Best of all (search)</option>
+      <option value="maxrects">MaxRects</option>
+      <option value="skyline">Skyline</option>
+      <option value="guillotine">Guillotine</option>
+      <option value="shelf">Shelf</option>
+    </select>
+    <label for="heuristic">Heuristic</label>
+    <select id="heuristic"></select>
+    <label for="sort">Sort</label>
+    <select id="sort">
+      <option>area</option><option>perimeter</option><option>maxside</option><option>height</option><option>width</option><option>none</option>
+    </select>
+    <div class="row">
+      <div><label for="bw">Bin width</label><input id="bw" type="number" value="512" min="8"></div>
+      <div><label for="bh">Bin height</label><input id="bh" type="number" value="512" min="8"></div>
+    </div>
+    <div class="row">
+      <div><label for="padding">Padding</label><input id="padding" type="number" value="1" min="0"></div>
+      <div><label for="border">Border</label><input id="border" type="number" value="0" min="0"></div>
+    </div>
+    <label class="check"><input id="rotate" type="checkbox" checked> Allow rotation</label>
+    <label class="check"><input id="global" type="checkbox"> Global best insertion (MaxRects)</label>
+    <button id="run">Pack</button>
+    <button id="auto" class="secondary">Auto size one atlas</button>
+    <div id="stats"></div>
+  </section>
+  <section id="bins"></section>
+</main>
+<script type="module">
+import { ALGORITHMS, pack, packBest, autoSize, validatePacking, colorFor, randomItems, spriteItems, stripItems, guillotineTiling } from '../src/index.js';
+
+const $ = (id) => document.getElementById(id);
+
+function refreshHeuristics() {
+  const a = $('algo').value;
+  const sel = $('heuristic');
+  sel.innerHTML = '';
+  const list = a === 'best' ? ['(searched)'] : ALGORITHMS[a].heuristics;
+  for (const h of list) sel.append(new Option(h, h));
+  sel.disabled = a === 'best';
+  if (a !== 'best') sel.value = ALGORITHMS[a].defaultHeuristic;
+}
+
+function dataset() {
+  const n = Number($('count').value);
+  const seed = Number($('seed').value);
+  switch ($('dataset').value) {
+    case 'random': return randomItems(n, { seed });
+    case 'strips': return stripItems(n, { seed });
+    case 'tiling': return guillotineTiling(Number($('bw').value), Number($('bh').value), n, { seed });
+    default: return spriteItems(n, { seed });
+  }
+}
+
+function options() {
+  return {
+    width: Number($('bw').value),
+    height: Number($('bh').value),
+    padding: Number($('padding').value),
+    border: Number($('border').value),
+    allowRotation: $('rotate').checked,
+  };
+}
+
+function draw(result, items, opts, ms) {
+  const host = $('bins');
+  host.innerHTML = '';
+  const maxSide = Math.max(result.config.width, result.config.height);
+  const scale = Math.min(1, 460 / maxSide);
+  result.bins.forEach((bin, i) => {
+    const c = document.createElement('canvas');
+    const dpr = window.devicePixelRatio || 1;
+    c.width = Math.round(bin.width * scale * dpr);
+    c.height = Math.round(bin.height * scale * dpr);
+    c.style.width = `${Math.round(bin.width * scale)}px`;
+    const g = c.getContext('2d');
+    g.scale(scale * dpr, scale * dpr);
+    for (const r of bin.rects) {
+      g.fillStyle = colorFor(r.id);
+      g.fillRect(r.x, r.y, r.w, r.h);
+      if (r.rotated) {
+        g.strokeStyle = 'rgba(0,0,0,.35)';
+        g.lineWidth = 1 / scale;
+        g.beginPath(); g.moveTo(r.x, r.y); g.lineTo(r.x + r.w, r.y + r.h); g.stroke();
+      }
+    }
+    const fig = document.createElement('figure');
+    const cap = document.createElement('figcaption');
+    cap.textContent = `bin ${i}: ${bin.rects.length} rects, ${(bin.occupancy * 100).toFixed(1)}% full`;
+    fig.append(c, cap);
+    host.append(fig);
+  });
+  const check = validatePacking(items, result, opts);
+  const s = result.stats;
+  const c = result.config;
+  $('stats').textContent =
+    `bins        ${s.bins}  (lower bound ${s.lowerBound})\n` +
+    `bin size    ${c.width} x ${c.height}\n` +
+    `placed      ${s.placed} / ${items.length}\n` +
+    `occupancy   ${(s.occupancy * 100).toFixed(2)}%\n` +
+    `config      ${c.algorithm} ${c.heuristic}\n` +
+    `            sort=${c.sort}${c.global ? ' global' : ''}\n` +
+    `time        ${ms.toFixed(1)} ms\n` +
+    `validator   ${check.ok ? 'OK' : 'FAILED: ' + check.errors[0]}\n` +
+    `diagonal line = rotated item`;
+}
+
+function run() {
+  const items = dataset();
+  const opts = options();
+  const a = $('algo').value;
+  const t = performance.now();
+  const result = a === 'best'
+    ? packBest(items, opts)
+    : pack(items, { ...opts, algorithm: a, heuristic: $('heuristic').value, sort: $('sort').value, global: a === 'maxrects' && $('global').checked });
+  draw(result, items, opts, performance.now() - t);
+}
+
+function auto() {
+  const items = dataset();
+  const opts = options();
+  const t = performance.now();
+  const result = autoSize(items, { ...opts, maxWidth: 4096, maxHeight: 4096 });
+  if (!result) { $('stats').textContent = 'does not fit in 4096 x 4096'; return; }
+  $('bw').value = result.config.width;
+  $('bh').value = result.config.height;
+  draw(result, items, opts, performance.now() - t);
+}
+
+$('algo').addEventListener('change', () => { refreshHeuristics(); run(); });
+for (const id of ['dataset', 'heuristic', 'sort', 'rotate', 'global']) $(id).addEventListener('change', run);
+$('run').addEventListener('click', run);
+$('auto').addEventListener('click', auto);
+refreshHeuristics();
+run();
+</script>
+</body>
+</html>
